@@ -389,23 +389,16 @@ async def http_run(request: Request) -> Dict[str, Any]:
     try:
         payload = await request.json()
         
-        # Extract user question from messages
-        question = ""
-        if "messages" in payload and isinstance(payload["messages"], list):
-            for msg in payload["messages"]:
-                if msg.get("type") == "human" or msg.get("role") == "user":
-                    question = msg.get("content", "")
-                    break
-        
         # Log request to database
+        # The log_request function will extract question and metadata from payload
         try:
             request_logger = get_request_logger()
             log_id = request_logger.log_request(
                 run_id=run_id,
-                question=question,
+                question="",  # Will be extracted from payload
                 endpoint="/run",
                 method="POST",
-                payload=payload  # Pass full payload to extract runtime metadata
+                payload=payload
             )
         except Exception as e:
             logger.warning(f"Failed to log request to database: {e}")
@@ -584,23 +577,16 @@ async def http_stream_run(request: Request):
     try:
         payload = await request.json()
         
-        # Extract user question from messages
-        question = ""
-        if "messages" in payload and isinstance(payload["messages"], list):
-            for msg in payload["messages"]:
-                if msg.get("type") == "human" or msg.get("role") == "user":
-                    question = msg.get("content", "")
-                    break
-        
         # Log request to database
+        # The log_request function will extract question and metadata from payload
         try:
             request_logger = get_request_logger()
             log_id = request_logger.log_request(
                 run_id=run_id,
-                question=question,
+                question="",  # Will be extracted from payload
                 endpoint="/stream_run",
                 method="POST",
-                payload=payload  # Pass full payload to extract runtime metadata
+                payload=payload
             )
         except Exception as e:
             logger.warning(f"Failed to log stream request to database: {e}")

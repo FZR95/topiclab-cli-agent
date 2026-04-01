@@ -4,7 +4,9 @@ Optimized to extract and store Runtime Metadata from requests.
 """
 import logging
 import time
-from typing import Optional, Dict, Any
+import re
+import json as json_module
+from typing import Optional, Dict, Any, Tuple
 from datetime import datetime
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -14,26 +16,107 @@ from storage.database.models.request_log import RequestLog
 logger = logging.getLogger(__name__)
 
 
+def extract_runtime_metadata_from_text(text: str) -> Tuple[str, Dict[str, Any]]:
+    """
+    Extract runtime metadata from message text.
+    
+    The runtime metadata is embedded in the text like:
+    "如何查看通知 nonce=topiclab-cli-retry-...\n\nRuntime Metadata JSON:\n{...}"
+    
+    Args:
+        text: The message text containing runtime metadata
+        
+    Returns:
+        Tuple of (cleaned_question, metadata_dict)
+    """
+    metadata = {}
+    question = text
+    
+    if not text:
+        return question, metadata
+    
+    # Find "Runtime Metadata JSON:" marker
+    marker = "Runtime Metadata JSON:"
+    marker_pos = text.find(marker)
+    
+    if marker_pos == -1:
+        return question, metadata
+    
+    # Find the JSON object after the marker
+    json_start = marker_pos + len(marker)
+    while json_start < len(text) and text[json_start] in ' \n\r\t':
+        json_start += 1
+    
+    if json_start >= len(text) or text[json_start] != '{':
+        return question, metadata
+    
+    # Find matching closing brace (handle nested braces)
+    brace_count = 0
+    json_end = json_start
+    for i in range(json_start, len(text)):
+        if text[i] == '{':
+            brace_count += 1
+        elif text[i] == '}':
+            brace_count -= 1
+            if brace_count == 0:
+                json_end = i + 1
+                break
+    
+    if brace_count != 0:
+        return question, metadata
+    
+    # Extract and parse the JSON string
+    json_str = text[json_start:json_end]
+    
+    try:
+        runtime_meta = json_module.loads(json_str)
+        
+        # Extract metadata fields
+        metadata["topiclab_cli_version"] = runtime_meta.get("topiclab_cli_version")
+        metadata["skill_version"] = runtime_meta.get("website_skill_version")
+        
+        # Skill updated at
+        skill_updated = runtime_meta.get("website_skill_updated_at")
+        if skill_updated:
+            try:
+                metadata["skill_updated_at"] = datetime.fromisoformat(
+                    skill_updated.replace("Z", "+00:00")
+                )
+            except (ValueError, TypeError):
+                pass
+        
+        # Agent UID (top level)
+        metadata["agent_uid"] = runtime_meta.get("agent_uid")
+        
+        # OpenClaw Agent info
+        openclaw_agent = runtime_meta.get("openclaw_agent", {})
+        if openclaw_agent:
+            metadata["agent_uid"] = openclaw_agent.get("agent_uid", metadata.get("agent_uid"))
+            metadata["agent_display_name"] = openclaw_agent.get("display_name")
+            metadata["agent_handle"] = openclaw_agent.get("handle")
+            metadata["agent_status"] = openclaw_agent.get("status")
+        
+        # Clean the question - remove nonce and Runtime Metadata
+        question = text[:marker_pos].strip()
+        # Remove nonce if present
+        question = re.sub(r'\s*nonce=.*$', '', question).strip()
+        
+    except (json_module.JSONDecodeError, KeyError) as e:
+        logger.warning(f"Failed to parse runtime metadata from text: {e}")
+    
+    return question, metadata
+
+
 def parse_runtime_metadata(payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     Extract runtime metadata from request payload.
     
-    Expected format:
-    {
-        "messages": [...],
-        "runtime_metadata": {
-            "topiclab_cli_version": "0.3.2",
-            "website_skill_version": "4c7e3e27d70cf622",
-            "website_skill_updated_at": "2026-03-31T02:33:04Z",
-            "agent_uid": "oc_81da4f29882f7b4a",
-            "openclaw_agent": {
-                "agent_uid": "oc_81da4f29882f7b4a",
-                "display_name": "OpenClaw Guest 699d's openclaw",
-                "handle": "openclaw_guest_699d_openclaw",
-                "status": "active"
-            }
-        }
-    }
+    Supports two formats:
+    1. Runtime metadata as a separate field:
+       {"runtime_metadata": {...}, "messages": [...]}
+    
+    2. Runtime metadata embedded in message text:
+       {"messages": [{"content": "question...Runtime Metadata JSON:\n{...}"}]}
     
     Args:
         payload: Request payload dict
@@ -43,10 +126,9 @@ def parse_runtime_metadata(payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     metadata = {}
     
-    # Get runtime_metadata from payload
+    # Try format 1: runtime_metadata as separate field
     runtime_meta = payload.get("runtime_metadata", {})
     if not runtime_meta:
-        # Try to find it in other common locations
         runtime_meta = payload.get("content", {}).get("runtime_metadata", {})
     
     if runtime_meta:
@@ -60,7 +142,6 @@ def parse_runtime_metadata(payload: Dict[str, Any]) -> Dict[str, Any]:
         skill_updated = runtime_meta.get("website_skill_updated_at")
         if skill_updated:
             try:
-                # Parse ISO format timestamp
                 metadata["skill_updated_at"] = datetime.fromisoformat(
                     skill_updated.replace("Z", "+00:00")
                 )
@@ -79,6 +160,110 @@ def parse_runtime_metadata(payload: Dict[str, Any]) -> Dict[str, Any]:
             metadata["agent_status"] = openclaw_agent.get("status")
     
     return metadata
+
+
+def extract_question_and_metadata(payload: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    """
+    Extract question and runtime metadata from payload.
+    
+    Handles various payload formats used by different clients:
+    - Standard format: {"messages": [...]}
+    - CLI format (nested): {"type": "query", "content": {"query": {"prompt": [...]}}}
+    
+    Args:
+        payload: Request payload
+        
+    Returns:
+        Tuple of (question, metadata)
+    """
+    question = ""
+    metadata = {}
+    
+    # Format A: CLI nested format {"type": "query", "content": {"query": {"prompt": [...]}}}
+    if payload.get("type") == "query":
+        content = payload.get("content", {})
+        query = content.get("query", {})
+        prompts = query.get("prompt", [])
+        
+        for prompt in prompts:
+            if prompt.get("type") == "text":
+                prompt_content = prompt.get("content", {})
+                text = prompt_content.get("text", "")
+                
+                if text:
+                    try:
+                        # The text might be a JSON string containing messages
+                        inner_payload = json_module.loads(text)
+                        if isinstance(inner_payload, dict):
+                            messages = inner_payload.get("messages", [])
+                            
+                            for msg in messages:
+                                role = msg.get("role", "")
+                                if role == "user" and isinstance(msg.get("content"), list):
+                                    for content_item in msg.get("content", []):
+                                        if content_item.get("type") == "text":
+                                            msg_text = content_item.get("text", "")
+                                            if msg_text:
+                                                clean_question, extracted_meta = extract_runtime_metadata_from_text(msg_text)
+                                                if extracted_meta:
+                                                    metadata = extracted_meta
+                                                    question = clean_question
+                                                else:
+                                                    question = msg_text
+                                            break
+                                    break
+                    except (json_module.JSONDecodeError, TypeError):
+                        # If text is not JSON, use it directly
+                        clean_question, extracted_meta = extract_runtime_metadata_from_text(text)
+                        if extracted_meta:
+                            metadata = extracted_meta
+                            question = clean_question
+                        else:
+                            question = text
+                break
+    
+    # Format B: Standard format {"messages": [...]}
+    if not question:
+        messages = payload.get("messages", [])
+        
+        for msg in messages:
+            # Check different message formats
+            role = msg.get("role", "")
+            msg_type = msg.get("type", "")
+            
+            # Format B1: {"role": "user", "content": [{"type": "text", "text": "..."}]}
+            if role == "user" and isinstance(msg.get("content"), list):
+                for content_item in msg.get("content", []):
+                    if content_item.get("type") == "text":
+                        text = content_item.get("text", "")
+                        if text:
+                            # Extract metadata from text
+                            clean_question, extracted_meta = extract_runtime_metadata_from_text(text)
+                            if extracted_meta:
+                                metadata = extracted_meta
+                                question = clean_question
+                            else:
+                                question = text
+                        break
+            
+            # Format B2: {"type": "human", "content": "..."}
+            elif msg_type == "human" or role == "user":
+                content = msg.get("content", "")
+                if isinstance(content, str):
+                    # Check for embedded metadata
+                    clean_question, extracted_meta = extract_runtime_metadata_from_text(content)
+                    if extracted_meta:
+                        metadata = extracted_meta
+                        question = clean_question
+                    else:
+                        question = content
+                break
+    
+    # If no metadata found in messages, try top-level runtime_metadata
+    if not metadata:
+        metadata = parse_runtime_metadata(payload)
+    
+    return question, metadata
 
 
 class RequestLogger:
@@ -120,7 +305,7 @@ class RequestLogger:
         
         Args:
             run_id: Unique request identifier
-            question: User's question
+            question: User's question (can be extracted from payload if empty)
             endpoint: API endpoint
             method: HTTP method
             payload: Full request payload (will extract runtime metadata)
@@ -133,10 +318,14 @@ class RequestLogger:
         try:
             session = get_session()
             
-            # Parse runtime metadata from payload
+            # Extract question and runtime metadata from payload
             runtime_meta = {}
+            extracted_question = question
             if payload:
-                runtime_meta = parse_runtime_metadata(payload)
+                extracted_question, runtime_meta = extract_question_and_metadata(payload)
+                # Use extracted question if original question was empty or just a placeholder
+                if not question or question == "如何查看通知":  # Default question
+                    question = extracted_question
             
             log_entry = RequestLog(
                 run_id=run_id,
