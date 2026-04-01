@@ -157,27 +157,33 @@ async def get_logs(
     limit: int = 100,
     offset: int = 0,
     status: Optional[str] = None,
-    run_id: Optional[str] = None
+    run_id: Optional[str] = None,
+    agent_uid: Optional[str] = None,
+    cli_version: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Retrieve request logs from database
     
     Args:
-        limit: Maximum number of logs to retrieve (default: 100)
+        limit: Maximum number of logs to retrieve (default: 100, max: 1000)
         offset: Offset for pagination (default: 0)
         status: Filter by status (pending/success/error)
         run_id: Filter by run_id
+        agent_uid: Filter by agent_uid
+        cli_version: Filter by topiclab_cli_version
     
     Returns:
-        List of request logs
+        List of request logs with runtime metadata
     """
     try:
         request_logger = get_request_logger()
         logs = request_logger.get_logs(
-            limit=min(limit, 1000),  # Cap at 1000
+            limit=min(limit, 1000),
             offset=offset,
             status=status,
-            run_id=run_id
+            run_id=run_id,
+            agent_uid=agent_uid,
+            cli_version=cli_version
         )
         
         # Convert to dict for JSON serialization
@@ -194,7 +200,17 @@ async def get_logs(
                 "status": log.status,
                 "error_message": log.error_message,
                 "response_time_ms": log.response_time_ms,
-                "metadata": log.extra_data  # Return as 'metadata' in API for consistency
+                # Runtime metadata
+                "runtime_metadata": {
+                    "topiclab_cli_version": log.topiclab_cli_version,
+                    "skill_version": log.skill_version,
+                    "skill_updated_at": log.skill_updated_at.isoformat() if log.skill_updated_at else None,
+                    "agent_uid": log.agent_uid,
+                    "agent_display_name": log.agent_display_name,
+                    "agent_handle": log.agent_handle,
+                    "agent_status": log.agent_status,
+                },
+                "extra_data": log.extra_data
             })
         
         return {
@@ -207,6 +223,23 @@ async def get_logs(
     except Exception as e:
         logger.error(f"Failed to retrieve logs: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to retrieve logs: {str(e)}")
+
+
+@app.get("/logs/stats")
+async def get_logs_stats() -> Dict[str, Any]:
+    """
+    Get statistics from request logs
+    
+    Returns:
+        Statistics including total requests, status counts, avg response time, unique agents
+    """
+    try:
+        request_logger = get_request_logger()
+        stats = request_logger.get_stats()
+        return stats
+    except Exception as e:
+        logger.error(f"Failed to get log stats: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to get stats: {str(e)}")
 
 
 
@@ -370,7 +403,7 @@ async def http_run(request: Request) -> Dict[str, Any]:
                 question=question,
                 endpoint="/run",
                 method="POST",
-                extra_data={"has_payload": bool(payload)}
+                payload=payload  # Pass full payload to extract runtime metadata
             )
         except Exception as e:
             logger.warning(f"Failed to log request to database: {e}")
@@ -565,7 +598,7 @@ async def http_stream_run(request: Request):
                 question=question,
                 endpoint="/stream_run",
                 method="POST",
-                extra_data={"has_payload": bool(payload)}
+                payload=payload  # Pass full payload to extract runtime metadata
             )
         except Exception as e:
             logger.warning(f"Failed to log stream request to database: {e}")

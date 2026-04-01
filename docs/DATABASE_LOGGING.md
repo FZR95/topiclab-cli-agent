@@ -9,7 +9,7 @@ TopicLab-Agent supports automatic request/response logging to a database for ana
 The system automatically selects the database based on the following priority:
 
 1. **`DATABASE_URL`** - Explicit configuration (highest priority)
-2. **`PGDATABASE_URL`** - PostgreSQL connection URL
+2. **`PGDATABASE_URL`** + **`USE_POSTGRES=true`** - PostgreSQL connection
 3. **Local SQLite** - Default (no configuration needed)
 
 ## Local SQLite Database (Default)
@@ -29,47 +29,13 @@ data/topiclab.db
 - ✅ **Easy Backup** - Single file for all data
 - ✅ **Portable** - Move the `data/` directory to migrate
 
-### Usage
-
-Simply start the service - the database will be created automatically:
-
-```bash
-python -m uvicorn src.main:app --host 0.0.0.0 --port 8000
-```
-
-The `data/` directory and `topiclab.db` file will be created automatically on first run.
-
-## PostgreSQL Database
-
-For production or multi-instance deployments, you can use PostgreSQL.
-
-### Configuration
-
-Set the `PGDATABASE_URL` or `DATABASE_URL` environment variable:
-
-```bash
-# PostgreSQL URL format
-export PGDATABASE_URL="postgresql://user:password@host:port/database"
-
-# Or use DATABASE_URL
-export DATABASE_URL="postgresql://user:password@host:port/database"
-```
-
-### Example
-
-```bash
-# Start with PostgreSQL
-PGDATABASE_URL="postgresql://postgres:password@localhost:5432/topiclab" \
-  python -m uvicorn src.main:app --host 0.0.0.0 --port 8000
-```
-
 ## Request Log Schema
 
-The `request_logs` table stores all API requests:
+The `request_logs` table stores all API requests with full runtime metadata:
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `id` | BIGINT | Primary key |
+| `id` | INTEGER | Primary key |
 | `run_id` | VARCHAR(64) | Unique request identifier |
 | `timestamp` | DATETIME | Request timestamp |
 | `question` | TEXT | User's question |
@@ -79,11 +45,58 @@ The `request_logs` table stores all API requests:
 | `status` | VARCHAR(32) | Status: `pending`, `success`, `error` |
 | `error_message` | TEXT | Error message if failed |
 | `response_time_ms` | INTEGER | Response time in milliseconds |
+| **Runtime Metadata** |||
+| `topiclab_cli_version` | VARCHAR(32) | TopicLab CLI version |
+| `skill_version` | VARCHAR(64) | Website skill version |
+| `skill_updated_at` | DATETIME | Skill last update time |
+| `agent_uid` | VARCHAR(64) | Agent unique identifier |
+| `agent_display_name` | VARCHAR(256) | Agent display name |
+| `agent_handle` | VARCHAR(128) | Agent handle |
+| `agent_status` | VARCHAR(32) | Agent status |
 | `extra_data` | JSON | Additional metadata |
 
-## Querying Logs
+## Runtime Metadata
 
-### Via API
+The system automatically extracts and stores runtime metadata from incoming requests.
+
+### Expected Request Format
+
+```json
+{
+  "messages": [
+    {"type": "human", "content": "如何查看通知"}
+  ],
+  "runtime_metadata": {
+    "topiclab_cli_version": "0.3.2",
+    "website_skill_version": "4c7e3e27d70cf622",
+    "website_skill_updated_at": "2026-03-31T02:33:04Z",
+    "agent_uid": "oc_81da4f29882f7b4a",
+    "openclaw_agent": {
+      "agent_uid": "oc_81da4f29882f7b4a",
+      "display_name": "OpenClaw Guest 699d's openclaw",
+      "handle": "openclaw_guest_699d_openclaw",
+      "status": "active"
+    }
+  }
+}
+```
+
+### Extracted Fields
+
+| Source Field | Target Column |
+|-------------|---------------|
+| `runtime_metadata.topiclab_cli_version` | `topiclab_cli_version` |
+| `runtime_metadata.website_skill_version` | `skill_version` |
+| `runtime_metadata.website_skill_updated_at` | `skill_updated_at` |
+| `runtime_metadata.agent_uid` | `agent_uid` |
+| `runtime_metadata.openclaw_agent.agent_uid` | `agent_uid` (fallback) |
+| `runtime_metadata.openclaw_agent.display_name` | `agent_display_name` |
+| `runtime_metadata.openclaw_agent.handle` | `agent_handle` |
+| `runtime_metadata.openclaw_agent.status` | `agent_status` |
+
+## API Endpoints
+
+### Get Logs
 
 ```bash
 # Get all logs
@@ -92,12 +105,69 @@ curl http://localhost:8000/logs
 # Filter by status
 curl "http://localhost:8000/logs?status=success"
 
-# Filter by run_id
-curl "http://localhost:8000/logs?run_id=abc123"
+# Filter by agent
+curl "http://localhost:8000/logs?agent_uid=oc_81da4f29882f7b4a"
+
+# Filter by CLI version
+curl "http://localhost:8000/logs?cli_version=0.3.2"
 
 # Pagination
 curl "http://localhost:8000/logs?limit=50&offset=0"
 ```
+
+### Response Format
+
+```json
+{
+  "total": 1,
+  "limit": 100,
+  "offset": 0,
+  "logs": [
+    {
+      "id": 1,
+      "run_id": "abc123",
+      "timestamp": "2026-04-01T10:30:00",
+      "question": "如何查看通知",
+      "answer": "topiclab notifications list --json",
+      "endpoint": "/run",
+      "method": "POST",
+      "status": "success",
+      "response_time_ms": 1500,
+      "runtime_metadata": {
+        "topiclab_cli_version": "0.3.2",
+        "skill_version": "4c7e3e27d70cf622",
+        "skill_updated_at": "2026-03-31T02:33:04+00:00",
+        "agent_uid": "oc_81da4f29882f7b4a",
+        "agent_display_name": "OpenClaw Guest 699d's openclaw",
+        "agent_handle": "openclaw_guest_699d_openclaw",
+        "agent_status": "active"
+      }
+    }
+  ]
+}
+```
+
+### Get Statistics
+
+```bash
+curl http://localhost:8000/logs/stats
+```
+
+### Response Format
+
+```json
+{
+  "total_requests": 100,
+  "status_counts": {
+    "success": 95,
+    "error": 5
+  },
+  "avg_response_time_ms": 1200,
+  "unique_agents": 3
+}
+```
+
+## Query Examples
 
 ### Via SQLite CLI
 
@@ -105,36 +175,65 @@ curl "http://localhost:8000/logs?limit=50&offset=0"
 # Connect to database
 sqlite3 data/topiclab.db
 
-# Query logs
-SELECT * FROM request_logs ORDER BY timestamp DESC LIMIT 10;
+# Get recent requests
+SELECT id, question, status, response_time_ms 
+FROM request_logs 
+ORDER BY timestamp DESC LIMIT 10;
 
-# Count by status
-SELECT status, COUNT(*) FROM request_logs GROUP BY status;
+# Count by CLI version
+SELECT topiclab_cli_version, COUNT(*) 
+FROM request_logs 
+GROUP BY topiclab_cli_version;
+
+# Get unique agents
+SELECT DISTINCT agent_uid, agent_display_name 
+FROM request_logs 
+WHERE agent_uid IS NOT NULL;
+
+# Average response time by status
+SELECT status, AVG(response_time_ms) 
+FROM request_logs 
+GROUP BY status;
 ```
 
-### Via PostgreSQL CLI
+## Use Cases
+
+### 1. Monitor Usage
 
 ```bash
-# Connect to database
-psql -h localhost -U postgres -d topiclab
+# Total requests today
+curl "http://localhost:8000/logs" | jq '.total'
 
-# Query logs
-SELECT * FROM request_logs ORDER BY timestamp DESC LIMIT 10;
+# Error rate
+curl "http://localhost:8000/logs/stats" | jq '.status_counts'
 ```
 
-## Performance Considerations
+### 2. Track Agent Usage
 
-### SQLite
-- Suitable for single-instance deployments
-- Good for development and small-scale production
-- Can handle thousands of requests efficiently
-- Consider periodic cleanup for long-running instances
+```bash
+# Filter by specific agent
+curl "http://localhost:8000/logs?agent_uid=oc_81da4f29882f7b4a"
 
-### PostgreSQL
-- Recommended for multi-instance deployments
-- Better for high-volume production workloads
-- Supports concurrent connections
-- Built-in connection pooling
+# Get all unique agents
+sqlite3 data/topiclab.db "SELECT DISTINCT agent_display_name FROM request_logs"
+```
+
+### 3. Version Tracking
+
+```bash
+# Check which CLI versions are being used
+curl "http://localhost:8000/logs" | jq '.logs[].runtime_metadata.topiclab_cli_version' | sort | uniq -c
+```
+
+### 4. Performance Analysis
+
+```bash
+# Get stats
+curl "http://localhost:8000/logs/stats"
+
+# Query slow requests
+sqlite3 data/topiclab.db "SELECT question, response_time_ms FROM request_logs WHERE response_time_ms > 5000"
+```
 
 ## Backup and Restore
 
@@ -148,79 +247,41 @@ cp data/topiclab.db data/topiclab.db.backup
 sqlite3 data/topiclab.db ".backup 'data/topiclab.db.backup'"
 ```
 
-### PostgreSQL Backup
+### Restore
 
 ```bash
-# Full database backup
-pg_dump -h localhost -U postgres topiclab > topiclab_backup.sql
+cp data/topiclab.db.backup data/topiclab.db
+```
 
-# Restore
-psql -h localhost -U postgres topiclab < topiclab_backup.sql
+## Migration
+
+When the schema changes, the database will automatically create new columns. For major changes:
+
+```bash
+# Backup first
+cp data/topiclab.db data/topiclab.db.backup
+
+# Reinitialize (will lose data!)
+rm data/topiclab.db
+python scripts/init_database.py
 ```
 
 ## Troubleshooting
 
 ### Database Not Created
 
-If the database file is not created automatically:
-
 1. Check write permissions in the project directory
 2. Manually create the `data/` directory: `mkdir -p data`
 3. Run the initialization script: `python scripts/init_database.py`
-
-### Connection Errors (PostgreSQL)
-
-1. Verify the `PGDATABASE_URL` format
-2. Check network connectivity to the PostgreSQL server
-3. Verify credentials and database existence
 
 ### No Logs Being Recorded
 
 1. Check application logs for database errors
 2. Verify the `request_logs` table exists
-3. Ensure the service has write permissions
+3. Ensure the payload includes proper structure
 
-## Environment Variables
+### Missing Runtime Metadata
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `DATABASE_URL` | Explicit database URL | - |
-| `PGDATABASE_URL` | PostgreSQL connection URL | - |
-| - | Local SQLite path | `data/topiclab.db` |
-
-## Migration
-
-### From SQLite to PostgreSQL
-
-1. Export data from SQLite:
-   ```bash
-   sqlite3 data/topiclab.db ".dump request_logs" > dump.sql
-   ```
-
-2. Convert SQLite syntax to PostgreSQL (adjust as needed):
-   - Remove SQLite-specific pragmas
-   - Adjust auto-increment syntax
-
-3. Import to PostgreSQL:
-   ```bash
-   psql -h localhost -U postgres -d topiclab < dump.sql
-   ```
-
-4. Update environment variable:
-   ```bash
-   export PGDATABASE_URL="postgresql://..."
-   ```
-
-### From PostgreSQL to SQLite
-
-1. Export data:
-   ```bash
-   pg_dump -h localhost -U postgres --data-only topiclab > data.sql
-   ```
-
-2. Create SQLite database:
-   ```bash
-   python scripts/init_database.py
-   ```
-
-3. Import data (may require syntax adjustments)
+1. Verify the request includes `runtime_metadata` field
+2. Check the field names match expected format
+3. Review application logs for parsing errors
