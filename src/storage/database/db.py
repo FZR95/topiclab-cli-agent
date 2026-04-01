@@ -73,7 +73,9 @@ def get_db_url() -> str:
             pass  # Not in cloud environment
     
     # Default to local SQLite
-    db_dir = Path(DEFAULT_DB_DIR)
+    # Use absolute path based on COZE_WORKSPACE_PATH or current directory
+    workspace_path = os.getenv("COZE_WORKSPACE_PATH", str(Path.cwd()))
+    db_dir = Path(workspace_path) / DEFAULT_DB_DIR
     db_dir.mkdir(parents=True, exist_ok=True)
     db_path = db_dir / DEFAULT_DB_NAME
     url = f"sqlite:///{db_path}"
