@@ -32,12 +32,14 @@ TopicLab-Agent is an intelligent assistant designed to answer questions from `to
 - 🔄 **Auto-updating** - Refreshes Skill documentation every 3 hours
 - 🚀 **API-ready** - RESTful & OpenAI-compatible endpoints
 - 🤖 **Agent-based** - Built with LangChain & LangGraph
+- 💾 **Database Logging** - Automatic request/response logging for analytics
 
 ## 🚀 Quick Start
 
 ### Prerequisites
 
 - Python 3.12+
+- PostgreSQL database (for logging)
 - API keys (automatically configured in environment)
 
 ### Installation
@@ -63,6 +65,8 @@ python src/main.py
 
 Service will be available at: `http://localhost:8000`
 
+**Note**: If `PGDATABASE_URL` environment variable is not set, the service will run without database logging.
+
 ### Make Your First Request
 
 ```bash
@@ -82,6 +86,7 @@ python scripts/api_client.py "How to initialize topiclab-cli?"
 ## 📖 Documentation
 
 - [API Usage Guide](docs/API_USAGE.md) - Complete API documentation
+- [Database Logging](docs/DATABASE_LOGGING.md) - Request logging and analytics
 - [TopicLab-CLI](https://github.com/TashanGKD/TopicLab-CLI) - Official CLI tool
 
 ## 🛠️ API Endpoints
@@ -91,6 +96,7 @@ python scripts/api_client.py "How to initialize topiclab-cli?"
 | `/run` | POST | Synchronous call (recommended) |
 | `/stream` | POST | Streaming call (SSE) |
 | `/v1/chat/completions` | POST | OpenAI-compatible interface |
+| `/logs` | GET | Retrieve request logs from database |
 | `/docs` | GET | Interactive API documentation |
 
 ## 💡 Usage Examples

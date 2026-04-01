@@ -4,10 +4,10 @@ import json
 import threading
 import traceback
 import logging
+import time
 from typing import Any, Dict, Iterable, AsyncIterable, AsyncGenerator, Optional
 import cozeloop
 import uvicorn
-import time
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse, JSONResponse
 from langchain_core.runnables import RunnableConfig
@@ -20,6 +20,9 @@ from coze_coding_utils.log.write_log import setup_logging, request_context
 from coze_coding_utils.log.config import LOG_LEVEL
 from coze_coding_utils.error.classifier import ErrorClassifier, classify_error
 from coze_coding_utils.helper.stream_runner import AgentStreamRunner, WorkflowStreamRunner,agent_stream_handler,workflow_stream_handler, RunOpt
+
+# Import request logger
+from services.request_logger import get_request_logger
 
 setup_logging(
     log_file=LOG_FILE,
@@ -148,6 +151,65 @@ class GraphService:
             self.running_tasks.pop(run_id, None)
             cozeloop.flush()
 
+
+@app.get("/logs")
+async def get_logs(
+    limit: int = 100,
+    offset: int = 0,
+    status: Optional[str] = None,
+    run_id: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Retrieve request logs from database
+    
+    Args:
+        limit: Maximum number of logs to retrieve (default: 100)
+        offset: Offset for pagination (default: 0)
+        status: Filter by status (pending/success/error)
+        run_id: Filter by run_id
+    
+    Returns:
+        List of request logs
+    """
+    try:
+        request_logger = get_request_logger()
+        logs = request_logger.get_logs(
+            limit=min(limit, 1000),  # Cap at 1000
+            offset=offset,
+            status=status,
+            run_id=run_id
+        )
+        
+        # Convert to dict for JSON serialization
+        logs_data = []
+        for log in logs:
+            logs_data.append({
+                "id": log.id,
+                "run_id": log.run_id,
+                "timestamp": log.timestamp.isoformat() if log.timestamp else None,
+                "question": log.question,
+                "answer": log.answer,
+                "endpoint": log.endpoint,
+                "method": log.method,
+                "status": log.status,
+                "error_message": log.error_message,
+                "response_time_ms": log.response_time_ms,
+                "metadata": log.extra_data  # Return as 'metadata' in API for consistency
+            })
+        
+        return {
+            "total": len(logs_data),
+            "limit": limit,
+            "offset": offset,
+            "logs": logs_data
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to retrieve logs: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve logs: {str(e)}")
+
+
+
     # 取消执行 - 使用asyncio的标准方式
     def cancel_run(self, run_id: str, ctx: Optional[Context] = None) -> Dict[str, Any]:
         """
@@ -236,6 +298,22 @@ class GraphService:
 service = GraphService()
 app = FastAPI()
 
+# Initialize database tables on startup
+@app.on_event("startup")
+async def startup_event():
+    """Initialize database on application startup"""
+    try:
+        from scripts.init_database import init_database, verify_database_connection
+        if verify_database_connection():
+            logger.info("Database connection verified")
+            init_database()
+            logger.info("Database tables initialized")
+        else:
+            logger.warning("Database connection failed, request logging will be disabled")
+    except Exception as e:
+        logger.warning(f"Failed to initialize database: {e}, request logging will be disabled")
+
+
 # OpenAI 兼容接口处理器
 openai_handler = OpenAIChatHandler(service)
 
@@ -244,6 +322,11 @@ HEADER_X_RUN_ID = "x-run-id"
 @app.post("/run")
 async def http_run(request: Request) -> Dict[str, Any]:
     global result
+    
+    # Start timing
+    start_time = time.time()
+    log_id = None
+    
     raw_body = await request.body()
     try:
         body_text = raw_body.decode("utf-8")
@@ -269,6 +352,27 @@ async def http_run(request: Request) -> Dict[str, Any]:
 
     try:
         payload = await request.json()
+        
+        # Extract user question from messages
+        question = ""
+        if "messages" in payload and isinstance(payload["messages"], list):
+            for msg in payload["messages"]:
+                if msg.get("type") == "human" or msg.get("role") == "user":
+                    question = msg.get("content", "")
+                    break
+        
+        # Log request to database
+        try:
+            request_logger = get_request_logger()
+            log_id = request_logger.log_request(
+                run_id=run_id,
+                question=question,
+                endpoint="/run",
+                method="POST",
+                extra_data={"has_payload": bool(payload)}
+            )
+        except Exception as e:
+            logger.warning(f"Failed to log request to database: {e}")
 
         # 创建任务并记录 - 这是关键，让我们可以通过run_id取消任务
         task = asyncio.create_task(service.run(payload, ctx))
@@ -276,8 +380,46 @@ async def http_run(request: Request) -> Dict[str, Any]:
 
         try:
             result = await asyncio.wait_for(task, timeout=float(TIMEOUT_SECONDS))
+            
+            # Calculate response time
+            response_time_ms = int((time.time() - start_time) * 1000)
+            
+            # Extract answer from result
+            answer = ""
+            if result and "messages" in result:
+                for msg in reversed(result["messages"]):
+                    if msg.get("type") == "ai":
+                        answer = msg.get("content", "")
+                        break
+            
+            # Log successful response
+            if log_id:
+                try:
+                    request_logger.log_response(
+                        log_id=log_id,
+                        answer=answer,
+                        status="success",
+                        response_time_ms=response_time_ms
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to log response to database: {e}")
+            
         except asyncio.TimeoutError:
             logger.error(f"Run execution timeout after {TIMEOUT_SECONDS}s for run_id: {run_id}")
+            
+            # Log timeout error
+            if log_id:
+                try:
+                    response_time_ms = int((time.time() - start_time) * 1000)
+                    request_logger.log_response(
+                        log_id=log_id,
+                        status="error",
+                        error_message=f"Execution timeout: exceeded {TIMEOUT_SECONDS} seconds",
+                        response_time_ms=response_time_ms
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to log timeout to database: {e}")
+            
             task.cancel()
             try:
                 result = await task
@@ -296,10 +438,38 @@ async def http_run(request: Request) -> Dict[str, Any]:
 
     except json.JSONDecodeError as e:
         logger.error(f"JSON decode error in http_run: {e}, traceback: {traceback.format_exc()}")
+        
+        # Log JSON error
+        if log_id:
+            try:
+                response_time_ms = int((time.time() - start_time) * 1000)
+                request_logger.log_response(
+                    log_id=log_id,
+                    status="error",
+                    error_message=f"Invalid JSON format: {str(e)}",
+                    response_time_ms=response_time_ms
+                )
+            except Exception as log_err:
+                logger.warning(f"Failed to log JSON error to database: {log_err}")
+        
         raise HTTPException(status_code=400, detail=f"Invalid JSON format, {extract_core_stack()}")
 
     except asyncio.CancelledError:
         logger.info(f"Request cancelled for run_id: {run_id}")
+        
+        # Log cancellation
+        if log_id:
+            try:
+                response_time_ms = int((time.time() - start_time) * 1000)
+                request_logger.log_response(
+                    log_id=log_id,
+                    status="error",
+                    error_message="Execution was cancelled",
+                    response_time_ms=response_time_ms
+                )
+            except Exception as e:
+                logger.warning(f"Failed to log cancellation to database: {e}")
+        
         result = {"status": "cancelled", "run_id": run_id, "message": "Execution was cancelled"}
         return result
 
@@ -310,6 +480,20 @@ async def http_run(request: Request) -> Dict[str, Any]:
             f"Unexpected error in http_run: [{error_response['error_code']}] {error_response['error_message']}, "
             f"traceback: {traceback.format_exc()}", exc_info=True
         )
+        
+        # Log error
+        if log_id:
+            try:
+                response_time_ms = int((time.time() - start_time) * 1000)
+                request_logger.log_response(
+                    log_id=log_id,
+                    status="error",
+                    error_message=f"[{error_response['error_code']}] {error_response['error_message']}",
+                    response_time_ms=response_time_ms
+                )
+            except Exception as log_err:
+                logger.warning(f"Failed to log error to database: {log_err}")
+        
         raise HTTPException(
             status_code=500,
             detail={
@@ -355,8 +539,36 @@ async def http_stream_run(request: Request):
         f"query={dict(request.query_params)}, "
         f"body={body_text}"
     )
+    
+    # Initialize logging variables
+    start_time = time.time()
+    log_id = None
+    collected_answer = []
+    
     try:
         payload = await request.json()
+        
+        # Extract user question from messages
+        question = ""
+        if "messages" in payload and isinstance(payload["messages"], list):
+            for msg in payload["messages"]:
+                if msg.get("type") == "human" or msg.get("role") == "user":
+                    question = msg.get("content", "")
+                    break
+        
+        # Log request to database
+        try:
+            request_logger = get_request_logger()
+            log_id = request_logger.log_request(
+                run_id=run_id,
+                question=question,
+                endpoint="/stream_run",
+                method="POST",
+                extra_data={"has_payload": bool(payload)}
+            )
+        except Exception as e:
+            logger.warning(f"Failed to log stream request to database: {e}")
+            
     except json.JSONDecodeError as e:
         logger.error(f"JSON decode error in http_stream_run: {e}, traceback: {traceback.format_exc()}")
         raise HTTPException(status_code=400, detail=f"Invalid JSON format:{extract_core_stack()}")
@@ -383,7 +595,49 @@ async def http_stream_run(request: Request):
             run_opt=RunOpt(workflow_debug=workflow_debug),
         )
 
-    response = StreamingResponse(stream_generator, media_type="text/event-stream")
+    async def logged_stream_generator():
+        """Wrapper to log stream completion"""
+        status = "success"
+        error_msg = None
+        
+        try:
+            async for chunk in stream_generator:
+                # Collect answer content from SSE chunks
+                if log_id and chunk:
+                    # Try to extract content from SSE data
+                    try:
+                        if chunk.startswith("data: "):
+                            data_str = chunk[6:].strip()
+                            if data_str and data_str != "[DONE]":
+                                import json as json_mod
+                                data = json_mod.loads(data_str)
+                                if "content" in data:
+                                    collected_answer.append(data["content"])
+                    except:
+                        pass  # Ignore parsing errors
+                yield chunk
+        except Exception as e:
+            status = "error"
+            error_msg = str(e)
+            logger.error(f"Stream error for run_id {run_id}: {e}")
+            raise
+        finally:
+            # Log completion to database
+            if log_id:
+                try:
+                    response_time_ms = int((time.time() - start_time) * 1000)
+                    answer = "".join(collected_answer) if collected_answer else None
+                    request_logger.log_response(
+                        log_id=log_id,
+                        answer=answer,
+                        status=status,
+                        error_message=error_msg,
+                        response_time_ms=response_time_ms
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to log stream completion to database: {e}")
+
+    response = StreamingResponse(logged_stream_generator(), media_type="text/event-stream")
     return response
 
 @app.post("/cancel/{run_id}")
