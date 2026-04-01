@@ -129,6 +129,7 @@ class RequestLogger:
         Returns:
             Log ID if successful, None otherwise
         """
+        session = None
         try:
             session = get_session()
             
@@ -168,10 +169,17 @@ class RequestLogger:
             
         except SQLAlchemyError as e:
             logger.error(f"Failed to log request: {e}")
-            session.rollback()
+            if session:
+                session.rollback()
+            return None
+        except Exception as e:
+            logger.error(f"Unexpected error logging request: {e}")
+            if session:
+                session.rollback()
             return None
         finally:
-            session.close()
+            if session:
+                session.close()
     
     def log_response(
         self,
@@ -196,6 +204,7 @@ class RequestLogger:
         Returns:
             True if successful, False otherwise
         """
+        session = None
         try:
             session = get_session()
             
@@ -227,10 +236,17 @@ class RequestLogger:
             
         except SQLAlchemyError as e:
             logger.error(f"Failed to update request log: {e}")
-            session.rollback()
+            if session:
+                session.rollback()
+            return False
+        except Exception as e:
+            logger.error(f"Unexpected error updating request log: {e}")
+            if session:
+                session.rollback()
             return False
         finally:
-            session.close()
+            if session:
+                session.close()
     
     def log_complete(
         self,
@@ -263,6 +279,7 @@ class RequestLogger:
         Returns:
             Log ID if successful, None otherwise
         """
+        session = None
         try:
             session = get_session()
             
@@ -304,10 +321,17 @@ class RequestLogger:
             
         except SQLAlchemyError as e:
             logger.error(f"Failed to log complete request: {e}")
-            session.rollback()
+            if session:
+                session.rollback()
+            return None
+        except Exception as e:
+            logger.error(f"Unexpected error logging complete request: {e}")
+            if session:
+                session.rollback()
             return None
         finally:
-            session.close()
+            if session:
+                session.close()
     
     def get_logs(
         self,
@@ -332,6 +356,7 @@ class RequestLogger:
         Returns:
             List of RequestLog objects
         """
+        session = None
         try:
             session = get_session()
             
@@ -353,8 +378,12 @@ class RequestLogger:
         except SQLAlchemyError as e:
             logger.error(f"Failed to retrieve logs: {e}")
             return []
+        except Exception as e:
+            logger.error(f"Unexpected error retrieving logs: {e}")
+            return []
         finally:
-            session.close()
+            if session:
+                session.close()
     
     def get_stats(self) -> Dict[str, Any]:
         """
@@ -363,6 +392,7 @@ class RequestLogger:
         Returns:
             Dict with statistics
         """
+        session = None
         try:
             session = get_session()
             
@@ -397,8 +427,12 @@ class RequestLogger:
         except SQLAlchemyError as e:
             logger.error(f"Failed to get stats: {e}")
             return {}
+        except Exception as e:
+            logger.error(f"Unexpected error getting stats: {e}")
+            return {}
         finally:
-            session.close()
+            if session:
+                session.close()
 
 
 # Singleton instance
