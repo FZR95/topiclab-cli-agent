@@ -316,13 +316,17 @@ class RequestLogger:
         """
         session = None
         try:
+            logger.info(f"log_request called: run_id={run_id}, endpoint={endpoint}")
             session = get_session()
+            logger.info(f"Session obtained successfully")
             
             # Extract question and runtime metadata from payload
             runtime_meta = {}
             extracted_question = question
             if payload:
+                logger.info(f"Extracting metadata from payload type={type(payload).__name__}")
                 extracted_question, runtime_meta = extract_question_and_metadata(payload)
+                logger.info(f"Extracted: question={extracted_question}, metadata={runtime_meta}")
                 # Use extracted question if original question was empty or just a placeholder
                 if not question or question == "如何查看通知":  # Default question
                     question = extracted_question
