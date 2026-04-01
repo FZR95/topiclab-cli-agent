@@ -1,32 +1,5 @@
 # TopicLab CLI 专家助手 API 使用文档
 
-## 认证说明
-
-### API Key（可选）
-
-API 支持 API Key 认证，**可选配置**：
-
-- **如果设置了** `TOPICLAB_API_KEY` 环境变量，则所有请求必须携带正确的 key
-- **如果未设置**，则 API 开放访问，无需认证
-
-**设置 API Key**：
-```bash
-export TOPICLAB_API_KEY="your-secret-key-here"
-python src/main.py
-```
-
-**使用 API Key**：
-```bash
-curl -X POST http://localhost:8000/run \
-  -H "Content-Type: application/json" \
-  -H "X-API-Key: your-secret-key-here" \
-  -d '{"messages":[{"type":"human","content":"如何初始化 topiclab-cli？"}]}'
-```
-
-详见：[API Key 认证说明](./API_KEY_AUTH.md)
-
----
-
 ## 服务启动
 
 ```bash
@@ -108,7 +81,7 @@ import json
 # API 地址
 API_URL = "http://localhost:8000"
 
-def ask_question(question: str, api_key: str = None) -> str:
+def ask_question(question: str) -> str:
     """调用 Agent 获取回答"""
     
     # 构造请求
@@ -121,16 +94,11 @@ def ask_question(question: str, api_key: str = None) -> str:
         ]
     }
     
-    # 构造请求头
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["X-API-Key"] = api_key
-    
     # 发送请求
     response = requests.post(
         f"{API_URL}/run",
         json=payload,
-        headers=headers
+        headers={"Content-Type": "application/json"}
     )
     
     # 解析响应
@@ -147,13 +115,7 @@ def ask_question(question: str, api_key: str = None) -> str:
 # 使用示例
 if __name__ == "__main__":
     question = "如何初始化 topiclab-cli？"
-    
-    # 如果服务配置了 API Key，传入 api_key 参数
-    # answer = ask_question(question, api_key="your-secret-key")
-    
-    # 开放访问时，不需要 api_key
     answer = ask_question(question)
-    
     print(f"问题: {question}")
     print(f"回答:\n{answer}")
 ```

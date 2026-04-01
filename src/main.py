@@ -36,7 +36,6 @@ from coze_coding_utils.openai.handler import OpenAIChatHandler
 from coze_coding_utils.log.parser import LangGraphParser
 from coze_coding_utils.log.err_trace import extract_core_stack
 from coze_coding_utils.log.loop_trace import init_run_config, init_agent_config
-from middleware.auth import verify_api_key
 
 
 # 超时配置常量
@@ -244,9 +243,6 @@ openai_handler = OpenAIChatHandler(service)
 HEADER_X_RUN_ID = "x-run-id"
 @app.post("/run")
 async def http_run(request: Request) -> Dict[str, Any]:
-    # 验证 API Key
-    verify_api_key(request)
-    
     global result
     raw_body = await request.body()
     try:
