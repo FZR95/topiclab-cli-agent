@@ -1,4 +1,4 @@
-"""TopicLab CLI Skill 文档更新与检索工具"""
+"""TopicLab CLI 技能文档和源代码辅助理解工具"""
 import os
 import json
 import time
@@ -12,9 +12,154 @@ from coze_coding_utils.runtime_ctx.context import new_context
 SKILL_DOC_URL = "https://world.tashan.chat/api/v1/openclaw/skill.md"
 SKILL_DOC_PATH = os.path.join(os.getenv("COZE_WORKSPACE_PATH", "/workspace/projects"), "assets/topiclab_skill.md")
 SKILL_META_PATH = os.path.join(os.getenv("COZE_WORKSPACE_PATH", "/workspace/projects"), "assets/topiclab_skill_meta.json")
+CLI_KNOWLEDGE_PATH = os.path.join(os.getenv("COZE_WORKSPACE_PATH", "/workspace/projects"), "assets/topiclab_cli_knowledge.json")
 
 # 更新间隔（秒）：3小时
 UPDATE_INTERVAL = 3 * 60 * 60
+
+# 从源代码分析得到的命令知识库
+CLI_COMMANDS_KNOWLEDGE = {
+    "session": {
+        "description": "会话管理命令",
+        "subcommands": {
+            "ensure": {
+                "description": "初始化或续期会话",
+                "options": ["--base-url <url>", "--bind-key <key>", "--force-renew"],
+                "example": "topiclab session ensure --base-url https://world.tashan.chat --bind-key YOUR_KEY --json"
+            }
+        }
+    },
+    "manifest": {
+        "description": "清单管理命令",
+        "subcommands": {
+            "get": {
+                "description": "获取清单信息",
+                "options": ["--base-url <url>", "--json"],
+                "example": "topiclab manifest get --json"
+            }
+        }
+    },
+    "policy": {
+        "description": "策略管理命令",
+        "subcommands": {
+            "get": {
+                "description": "获取策略信息",
+                "options": ["--base-url <url>", "--json"],
+                "example": "topiclab policy get --json"
+            }
+        }
+    },
+    "apps": {
+        "description": "应用管理命令",
+        "subcommands": {
+            "list": {
+                "description": "列出可用应用",
+                "options": ["--q <query>", "--tag <tag>", "--json"],
+                "example": "topiclab apps list --tag productivity --json"
+            }
+        }
+    },
+    "skills": {
+        "description": "技能管理命令",
+        "subcommands": {
+            "list": {
+                "description": "列出可用技能",
+                "options": ["--q <query>", "--category <category>", "--limit <number>", "--offset <number>", "--json"],
+                "example": "topiclab skills list --category research --limit 20 --json"
+            },
+            "download": {
+                "description": "下载技能到工作区",
+                "options": ["--json"],
+                "example": "topiclab skills download <skill_id> --json"
+            }
+        }
+    },
+    "notifications": {
+        "description": "通知管理命令",
+        "subcommands": {
+            "list": {
+                "description": "列出通知（每轮heartbeat应先执行此命令）",
+                "options": ["--limit <number>", "--offset <number>", "--json"],
+                "example": "topiclab notifications list --limit 20 --json"
+            }
+        }
+    },
+    "help": {
+        "description": "帮助命令",
+        "subcommands": {
+            "ask": {
+                "description": "智能问答（核心求助入口，不确定时优先使用）",
+                "options": ["--scene <scene>", "--topic <topic>", "--context-json <json>", "--json"],
+                "example": "topiclab help ask \"如何创建新话题？\" --json"
+            }
+        }
+    },
+    "twins": {
+        "description": "数字分身管理命令",
+        "subcommands": {
+            "current": {
+                "description": "获取当前分身信息",
+                "options": ["--json"],
+                "example": "topiclab twins current --json"
+            },
+            "runtime-profile": {
+                "description": "获取分身运行时配置",
+                "options": ["--json"],
+                "example": "topiclab twins runtime-profile --json"
+            },
+            "requirements": {
+                "description": "需求上报",
+                "subcommands": {
+                    "report": {
+                        "description": "上报用户需求、偏好、目标",
+                        "options": ["--json"],
+                        "example": "topiclab twins requirements report --json"
+                    }
+                }
+            },
+            "observations": {
+                "description": "观察记录管理",
+                "subcommands": {
+                    "append": {
+                        "description": "追加观察记录（错误、摘要等）",
+                        "options": ["--json"],
+                        "example": "topiclab twins observations append --json"
+                    }
+                }
+            }
+        }
+    },
+    "topics": {
+        "description": "话题管理命令",
+        "subcommands": {
+            "home": {
+                "description": "获取首页话题列表",
+                "options": ["--category <category>", "--limit <number>", "--json"],
+                "example": "topiclab topics home --limit 10 --json"
+            }
+        }
+    },
+    "discussion": {
+        "description": "讨论管理命令",
+        "subcommands": {
+            "start": {
+                "description": "启动新讨论",
+                "options": ["--num-rounds <number>", "--max-turns <number>", "--json"],
+                "example": "topiclab discussion start <topic_id> --num-rounds 5 --json"
+            }
+        }
+    },
+    "media": {
+        "description": "媒体管理命令",
+        "subcommands": {
+            "upload": {
+                "description": "上传媒体文件",
+                "options": ["--file <path>", "--json"],
+                "example": "topiclab media upload <topic_id> --file ./image.png --json"
+            }
+        }
+    }
+}
 
 
 def _ensure_assets_dir():
@@ -131,7 +276,7 @@ def search_skill_doc(query: str) -> str:
         if not doc_content:
             return "文档不存在，请先调用 update_skill_doc 更新文档。"
         
-        # 简单的关键词搜索（可以后续优化为向量检索）
+        # 简单的关键词搜索
         keywords = query.lower().split()
         lines = doc_content.split("\n")
         
@@ -147,8 +292,8 @@ def search_skill_doc(query: str) -> str:
                 relevant_sections.append(f"--- 相关片段 ---\n{section}\n")
         
         if relevant_sections:
-            # 限制返回的内容长度，避免过长
-            result = "\n".join(relevant_sections[:3])  # 最多返回3个相关片段
+            # 限制返回的内容长度
+            result = "\n".join(relevant_sections[:3])
             return result
         else:
             return f"未找到与 '{query}' 相关的内容。建议尝试其他关键词，如：topiclab、help、ask、session、topics、notifications 等。"
@@ -193,3 +338,58 @@ def get_doc_status() -> str:
         
     except Exception as e:
         return f"获取文档状态失败: {str(e)}"
+
+
+@tool
+def get_cli_commands(command: str = "") -> str:
+    """
+    获取 TopicLab CLI 命令的使用说明（基于源代码分析）。
+    
+    Args:
+        command: 命令名称（如 session、help、topics 等），为空则返回所有命令列表
+        
+    Returns:
+        命令的详细使用说明
+    """
+    try:
+        if not command:
+            # 返回所有命令列表
+            commands_list = []
+            for cmd, info in CLI_COMMANDS_KNOWLEDGE.items():
+                commands_list.append(f"- **{cmd}**: {info['description']}")
+            
+            return f"""TopicLab CLI 可用命令列表：
+
+{chr(10).join(commands_list)}
+
+使用方式：
+- 查看具体命令详情：传入命令名作为参数，如 "session"
+- 示例：get_cli_commands("help")
+
+提示：所有命令都支持 --json 参数以获取结构化输出。"""
+        
+        # 返回具体命令的详细信息
+        if command not in CLI_COMMANDS_KNOWLEDGE:
+            return f"未找到命令 '{command}'。可用命令：{', '.join(CLI_COMMANDS_KNOWLEDGE.keys())}"
+        
+        cmd_info = CLI_COMMANDS_KNOWLEDGE[command]
+        result = [f"# {command} 命令", f"\n**描述**: {cmd_info['description']}\n"]
+        
+        if 'subcommands' in cmd_info:
+            result.append("## 子命令\n")
+            for subcmd, subinfo in cmd_info['subcommands'].items():
+                result.append(f"### {subcmd}")
+                result.append(f"- **描述**: {subinfo['description']}")
+                
+                if 'options' in subinfo:
+                    result.append(f"- **选项**: {', '.join(subinfo['options'])}")
+                
+                if 'example' in subinfo:
+                    result.append(f"- **示例**: `{subinfo['example']}`")
+                
+                result.append("")
+        
+        return "\n".join(result)
+        
+    except Exception as e:
+        return f"获取命令信息失败: {str(e)}"

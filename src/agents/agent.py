@@ -9,7 +9,7 @@ from langgraph.graph.message import add_messages
 from langchain_core.messages import AnyMessage
 from coze_coding_utils.runtime_ctx.context import default_headers
 from storage.memory.memory_saver import get_memory_saver
-from tools.topiclab_skill_tool import update_skill_doc, search_skill_doc, get_doc_status
+from tools.topiclab_skill_tool import update_skill_doc, search_skill_doc, get_doc_status, get_cli_commands
 
 LLM_CONFIG = "config/agent_llm_config.json"
 
@@ -64,7 +64,7 @@ def build_agent(ctx=None):
     return create_agent(
         model=llm,
         system_prompt=cfg.get("sp"),
-        tools=[update_skill_doc, search_skill_doc, get_doc_status],
+        tools=[update_skill_doc, search_skill_doc, get_doc_status, get_cli_commands],
         checkpointer=get_memory_saver(),
         state_schema=AgentState,
     )
