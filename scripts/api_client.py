@@ -9,13 +9,14 @@ API_URL = "http://localhost:8000"
 TIMEOUT = 30  # 秒
 
 
-def ask_question(question: str, api_url: Optional[str] = None) -> dict:
+def ask_question(question: str, api_url: Optional[str] = None, api_key: Optional[str] = None) -> dict:
     """
     调用 TopicLab CLI 专家助手 API
     
     Args:
         question: 问题内容
         api_url: API 地址（可选，默认使用本地地址）
+        api_key: API Key（可选，如果服务配置了认证则需要提供）
     
     Returns:
         包含问题和回答的字典
@@ -32,12 +33,17 @@ def ask_question(question: str, api_url: Optional[str] = None) -> dict:
         ]
     }
     
+    # 构造请求头
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["X-API-Key"] = api_key
+    
     try:
         # 发送请求
         response = requests.post(
             f"{url}/run",
             json=payload,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             timeout=TIMEOUT
         )
         
@@ -86,19 +92,27 @@ def ask_question(question: str, api_url: Optional[str] = None) -> dict:
 
 def main():
     """命令行入口"""
-    if len(sys.argv) < 2:
-        print("用法: python api_client.py <问题>")
-        print("示例: python api_client.py '如何初始化 topiclab-cli？'")
-        sys.exit(1)
+    import argparse
+    
+    parser = argparse.ArgumentParser(description="TopicLab CLI 专家助手 API 客户端")
+    parser.add_argument("question", nargs="+", help="问题内容")
+    parser.add_argument("--api-key", help="API Key（如果服务需要认证）")
+    parser.add_argument("--api-url", help="API 地址（默认: http://localhost:8000）")
+    
+    args = parser.parse_args()
     
     # 获取问题
-    question = " ".join(sys.argv[1:])
+    question = " ".join(args.question)
     
     print(f"问题: {question}")
     print("-" * 60)
     
     # 调用 API
-    result = ask_question(question)
+    result = ask_question(
+        question=question,
+        api_url=args.api_url,
+        api_key=args.api_key
+    )
     
     if result["success"]:
         print(result["answer"])
