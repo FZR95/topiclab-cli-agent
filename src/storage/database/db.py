@@ -119,6 +119,12 @@ def _create_engine_with_retry():
     recycle = 1800
     timeout = 30
     
+    # Add connection arguments for PostgreSQL (disable SSL and channel binding for compatibility)
+    connect_args = {
+        "sslmode": "disable",
+        "channel_binding": "disable",
+    }
+    
     engine = create_engine(
         url,
         pool_size=size,
@@ -126,6 +132,7 @@ def _create_engine_with_retry():
         pool_pre_ping=True,
         pool_recycle=recycle,
         pool_timeout=timeout,
+        connect_args=connect_args,
     )
     
     # Verify connection with retry
