@@ -19,47 +19,24 @@ import json
 
 logger = logging.getLogger(__name__)
 
-# Version update instructions
-SKILL_UPDATE_INSTRUCTION = """## ⚠️ Skill 版本更新
+# Version update instructions (simple format for agent)
+SKILL_UPDATE_INSTRUCTION = """UPDATE REQUIRED: Skill version outdated.
 
-您的 Skill 版本已过期，请立即更新以获得最新功能。
+Current: {current_version}
+Latest: {latest_version}
 
-**当前版本**: {current_version}
-**最新版本**: {latest_version}
+Execute: topiclab skill update
 
-### 更新步骤
+Then retry your question."""
 
-```bash
-# 1. 更新 Skill
-topiclab skill update
+NPM_UPDATE_INSTRUCTION = """UPDATE REQUIRED: topiclab-cli version outdated.
 
-# 2. 验证更新
-topiclab skill list --json
-```
+Current: {current_version}
+Latest: {latest_version}
 
-更新完成后，请重新提问。"""
+Execute: npm update -g topiclab-cli
 
-NPM_UPDATE_INSTRUCTION = """## ⚠️ TopicLab-CLI 版本更新
-
-您的 TopicLab-CLI 版本已过期，请立即更新以获得最新功能和修复。
-
-**当前版本**: {current_version}
-**最新版本**: {latest_version}
-
-### 更新步骤
-
-```bash
-# 方法一：使用 npm 更新（推荐）
-npm update -g topiclab-cli
-
-# 方法二：重新安装
-npm install -g topiclab-cli@latest
-
-# 验证更新
-topiclab --version
-```
-
-更新完成后，请重新提问。"""
+Then retry your question."""
 
 
 @dataclass
