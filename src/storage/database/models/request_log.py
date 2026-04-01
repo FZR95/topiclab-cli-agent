@@ -1,9 +1,12 @@
-"""Request-Response logging model for TopicLab-Agent"""
-from sqlalchemy import BigInteger, DateTime, Index, Integer, JSON, Text, String, text
+"""Request-Response logging model for TopicLab-Agent
+
+Compatible with both SQLite and PostgreSQL databases.
+"""
+from sqlalchemy import BigInteger, DateTime, Index, Integer, JSON, Text, String, func
 from typing import Optional
 import datetime
 
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column
 from storage.database.shared.model import Base
 
 
@@ -12,43 +15,42 @@ class RequestLog(Base):
     Request-Response logging table for TopicLab-Agent
     
     Records every API request and its corresponding response for analytics and debugging.
+    Compatible with SQLite and PostgreSQL.
     """
     __tablename__ = "request_logs"
     
-    # Primary key
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    # Primary key - use Integer for better SQLite compatibility
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     
     # Request metadata
-    run_id: Mapped[str] = mapped_column(String(64), nullable=False, comment="Unique request identifier")
+    run_id: Mapped[str] = mapped_column(String(64), nullable=False)
     timestamp: Mapped[datetime.datetime] = mapped_column(
-        DateTime(timezone=True), 
-        server_default=text("CURRENT_TIMESTAMP"),
+        DateTime, 
         nullable=False,
-        comment="Request timestamp"
+        server_default=func.now(),  # Works with both SQLite and PostgreSQL
     )
     
     # Request details
-    question: Mapped[str] = mapped_column(Text, nullable=False, comment="User's question")
-    endpoint: Mapped[str] = mapped_column(String(128), nullable=False, comment="API endpoint called")
-    method: Mapped[str] = mapped_column(String(16), nullable=False, comment="HTTP method")
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    endpoint: Mapped[str] = mapped_column(String(128), nullable=False)
+    method: Mapped[str] = mapped_column(String(16), nullable=False)
     
     # Response details
-    answer: Mapped[Optional[str]] = mapped_column(Text, nullable=True, comment="Agent's response")
+    answer: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     
     # Status tracking
     status: Mapped[str] = mapped_column(
         String(32), 
         nullable=False, 
         default="pending",
-        comment="Request status: pending, success, error"
     )
-    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True, comment="Error message if failed")
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     
     # Performance metrics
-    response_time_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, comment="Response time in milliseconds")
+    response_time_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     
     # Additional metadata (renamed from 'metadata' to avoid SQLAlchemy reserved name)
-    extra_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True, comment="Additional metadata")
+    extra_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     
     # Indexes for efficient querying
     __table_args__ = (

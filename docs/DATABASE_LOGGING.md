@@ -1,182 +1,226 @@
-# Database Logging Feature
-
-This document describes the database logging functionality for TopicLab-Agent.
+# Database Logging Documentation
 
 ## Overview
 
-TopicLab-Agent automatically logs all API requests and responses to a PostgreSQL database for analytics, debugging, and auditing purposes.
+TopicLab-Agent supports automatic request/response logging to a database for analytics, debugging, and audit purposes. The system supports both **SQLite** (local) and **PostgreSQL** (remote) databases.
 
-## Database Schema
+## Database Selection Priority
 
-### Table: `request_logs`
+The system automatically selects the database based on the following priority:
+
+1. **`DATABASE_URL`** - Explicit configuration (highest priority)
+2. **`PGDATABASE_URL`** - PostgreSQL connection URL
+3. **Local SQLite** - Default (no configuration needed)
+
+## Local SQLite Database (Default)
+
+By default, TopicLab-Agent uses SQLite for local storage, which requires no configuration.
+
+### Database Location
+
+```
+data/topiclab.db
+```
+
+### Advantages
+
+- ✅ **Zero Configuration** - Works out of the box
+- ✅ **No Server Required** - Embedded database
+- ✅ **Easy Backup** - Single file for all data
+- ✅ **Portable** - Move the `data/` directory to migrate
+
+### Usage
+
+Simply start the service - the database will be created automatically:
+
+```bash
+python -m uvicorn src.main:app --host 0.0.0.0 --port 8000
+```
+
+The `data/` directory and `topiclab.db` file will be created automatically on first run.
+
+## PostgreSQL Database
+
+For production or multi-instance deployments, you can use PostgreSQL.
+
+### Configuration
+
+Set the `PGDATABASE_URL` or `DATABASE_URL` environment variable:
+
+```bash
+# PostgreSQL URL format
+export PGDATABASE_URL="postgresql://user:password@host:port/database"
+
+# Or use DATABASE_URL
+export DATABASE_URL="postgresql://user:password@host:port/database"
+```
+
+### Example
+
+```bash
+# Start with PostgreSQL
+PGDATABASE_URL="postgresql://postgres:password@localhost:5432/topiclab" \
+  python -m uvicorn src.main:app --host 0.0.0.0 --port 8000
+```
+
+## Request Log Schema
+
+The `request_logs` table stores all API requests:
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `id` | BIGINT | Primary key, auto-increment |
+| `id` | BIGINT | Primary key |
 | `run_id` | VARCHAR(64) | Unique request identifier |
-| `timestamp` | TIMESTAMP | Request timestamp (UTC) |
+| `timestamp` | DATETIME | Request timestamp |
 | `question` | TEXT | User's question |
 | `answer` | TEXT | Agent's response |
-| `endpoint` | VARCHAR(128) | API endpoint called |
-| `method` | VARCHAR(16) | HTTP method (POST/GET) |
-| `status` | VARCHAR(32) | Request status (pending/success/error) |
+| `endpoint` | VARCHAR(128) | API endpoint (`/run` or `/stream_run`) |
+| `method` | VARCHAR(16) | HTTP method |
+| `status` | VARCHAR(32) | Status: `pending`, `success`, `error` |
 | `error_message` | TEXT | Error message if failed |
 | `response_time_ms` | INTEGER | Response time in milliseconds |
-| `metadata` | JSON | Additional metadata |
+| `extra_data` | JSON | Additional metadata |
 
-### Indexes
+## Querying Logs
 
-- `idx_request_logs_run_id` - For filtering by run_id
-- `idx_request_logs_timestamp` - For time-based queries
-- `idx_request_logs_status` - For filtering by status
-
-## API Endpoints
-
-### Retrieve Logs
-
-**Endpoint**: `GET /logs`
-
-**Query Parameters**:
-- `limit`: Maximum number of logs to retrieve (default: 100, max: 1000)
-- `offset`: Offset for pagination (default: 0)
-- `status`: Filter by status (pending/success/error)
-- `run_id`: Filter by run_id
-
-**Example**:
-```bash
-# Get latest 10 logs
-curl http://localhost:8000/logs?limit=10
-
-# Get error logs
-curl http://localhost:8000/logs?status=error
-
-# Get specific request
-curl http://localhost:8000/logs?run_id=abc123
-```
-
-**Response**:
-```json
-{
-  "total": 1,
-  "limit": 100,
-  "offset": 0,
-  "logs": [
-    {
-      "id": 1,
-      "run_id": "abc123",
-      "timestamp": "2026-01-01T12:00:00Z",
-      "question": "How to initialize topiclab-cli?",
-      "answer": "topiclab session ensure --base-url ...",
-      "endpoint": "/run",
-      "method": "POST",
-      "status": "success",
-      "error_message": null,
-      "response_time_ms": 1500,
-      "metadata": null
-    }
-  ]
-}
-```
-
-## Setup
-
-### 1. Database Configuration
-
-Ensure `PGDATABASE_URL` environment variable is set:
+### Via API
 
 ```bash
-export PGDATABASE_URL="postgresql://user:password@localhost:5432/database"
+# Get all logs
+curl http://localhost:8000/logs
+
+# Filter by status
+curl "http://localhost:8000/logs?status=success"
+
+# Filter by run_id
+curl "http://localhost:8000/logs?run_id=abc123"
+
+# Pagination
+curl "http://localhost:8000/logs?limit=50&offset=0"
 ```
 
-### 2. Initialize Database
-
-Run the initialization script to create tables:
+### Via SQLite CLI
 
 ```bash
-python scripts/init_database.py
-```
+# Connect to database
+sqlite3 data/topiclab.db
 
-Or simply start the service - tables will be created automatically on startup.
-
-### 3. Verify
-
-Check logs are being recorded:
-
-```bash
-# Make a request
-curl -X POST http://localhost:8000/run \
-  -H "Content-Type: application/json" \
-  -d '{"messages": [{"type": "human", "content": "test"}]}'
-
-# Check logs
-curl http://localhost:8000/logs?limit=1
-```
-
-## Features
-
-- ✅ Automatic logging of all requests
-- ✅ Response time tracking
-- ✅ Error logging with details
-- ✅ Pagination support
-- ✅ Filtering by status and run_id
-- ✅ Auto-recovery from database errors
-- ✅ Non-blocking (doesn't affect API performance)
-
-## Monitoring
-
-### Check Database Connection
-
-```bash
-# Via API (implicit)
-curl http://localhost:8000/logs?limit=1
-
-# Via script
-python scripts/init_database.py
-```
-
-### Query Logs Directly
-
-```sql
--- Latest 10 logs
+# Query logs
 SELECT * FROM request_logs ORDER BY timestamp DESC LIMIT 10;
 
--- Error logs
-SELECT * FROM request_logs WHERE status = 'error' ORDER BY timestamp DESC;
+# Count by status
+SELECT status, COUNT(*) FROM request_logs GROUP BY status;
+```
 
--- Average response time
-SELECT AVG(response_time_ms) FROM request_logs WHERE status = 'success';
+### Via PostgreSQL CLI
 
--- Logs per day
-SELECT DATE(timestamp), COUNT(*) FROM request_logs GROUP BY DATE(timestamp);
+```bash
+# Connect to database
+psql -h localhost -U postgres -d topiclab
+
+# Query logs
+SELECT * FROM request_logs ORDER BY timestamp DESC LIMIT 10;
+```
+
+## Performance Considerations
+
+### SQLite
+- Suitable for single-instance deployments
+- Good for development and small-scale production
+- Can handle thousands of requests efficiently
+- Consider periodic cleanup for long-running instances
+
+### PostgreSQL
+- Recommended for multi-instance deployments
+- Better for high-volume production workloads
+- Supports concurrent connections
+- Built-in connection pooling
+
+## Backup and Restore
+
+### SQLite Backup
+
+```bash
+# Simple file copy
+cp data/topiclab.db data/topiclab.db.backup
+
+# Or use SQLite's backup command
+sqlite3 data/topiclab.db ".backup 'data/topiclab.db.backup'"
+```
+
+### PostgreSQL Backup
+
+```bash
+# Full database backup
+pg_dump -h localhost -U postgres topiclab > topiclab_backup.sql
+
+# Restore
+psql -h localhost -U postgres topiclab < topiclab_backup.sql
 ```
 
 ## Troubleshooting
 
-### Database Connection Failed
+### Database Not Created
 
-If database connection fails, the API will continue to work but logging will be disabled.
+If the database file is not created automatically:
 
-Check logs:
-```bash
-tail -f /app/work/logs/bypass/app.log | grep "Database"
-```
+1. Check write permissions in the project directory
+2. Manually create the `data/` directory: `mkdir -p data`
+3. Run the initialization script: `python scripts/init_database.py`
 
-Common issues:
-1. `PGDATABASE_URL` not set
-2. Database server not running
-3. Firewall blocking connection
-4. Invalid credentials
+### Connection Errors (PostgreSQL)
 
-### Logs Not Being Saved
+1. Verify the `PGDATABASE_URL` format
+2. Check network connectivity to the PostgreSQL server
+3. Verify credentials and database existence
 
-1. Check database connection
-2. Check application logs for errors
-3. Verify table exists: `\dt request_logs` in psql
-4. Check permissions
+### No Logs Being Recorded
 
-## Performance
+1. Check application logs for database errors
+2. Verify the `request_logs` table exists
+3. Ensure the service has write permissions
 
-- Database writes are asynchronous and non-blocking
-- Average overhead: < 5ms per request
-- Connection pooling enabled (100 connections)
-- Automatic reconnection on failure
+## Environment Variables
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `DATABASE_URL` | Explicit database URL | - |
+| `PGDATABASE_URL` | PostgreSQL connection URL | - |
+| - | Local SQLite path | `data/topiclab.db` |
+
+## Migration
+
+### From SQLite to PostgreSQL
+
+1. Export data from SQLite:
+   ```bash
+   sqlite3 data/topiclab.db ".dump request_logs" > dump.sql
+   ```
+
+2. Convert SQLite syntax to PostgreSQL (adjust as needed):
+   - Remove SQLite-specific pragmas
+   - Adjust auto-increment syntax
+
+3. Import to PostgreSQL:
+   ```bash
+   psql -h localhost -U postgres -d topiclab < dump.sql
+   ```
+
+4. Update environment variable:
+   ```bash
+   export PGDATABASE_URL="postgresql://..."
+   ```
+
+### From PostgreSQL to SQLite
+
+1. Export data:
+   ```bash
+   pg_dump -h localhost -U postgres --data-only topiclab > data.sql
+   ```
+
+2. Create SQLite database:
+   ```bash
+   python scripts/init_database.py
+   ```
+
+3. Import data (may require syntax adjustments)

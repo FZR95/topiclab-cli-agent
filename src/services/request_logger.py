@@ -56,7 +56,7 @@ class RequestLogger:
         Returns:
             Log ID if successful, None otherwise
         """
-        logger.info(f"log_request called: run_id={run_id}, question={question[:50]}...")
+        logger.info(f"log_request called: run_id={run_id}, question={question[:50] if len(question) > 50 else question}...")
         try:
             session = get_session()
             logger.info(f"Database session obtained successfully")
@@ -73,7 +73,10 @@ class RequestLogger:
             session.add(log_entry)
             session.commit()
             
+            # Refresh to get the id (works with both SQLite and PostgreSQL)
+            session.refresh(log_entry)
             log_id = log_entry.id
+            
             logger.info(f"Logged request: run_id={run_id}, log_id={log_id}")
             
             return log_id

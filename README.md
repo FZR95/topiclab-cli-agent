@@ -32,15 +32,16 @@ TopicLab-Agent is an intelligent assistant designed to answer questions from `to
 - 🔄 **Auto-updating** - Refreshes Skill documentation every 3 hours
 - 🚀 **API-ready** - RESTful & OpenAI-compatible endpoints
 - 🤖 **Agent-based** - Built with LangChain & LangGraph
-- 💾 **Database Logging** - Automatic request/response logging for analytics
+- 💾 **Database Logging** - Automatic request/response logging (SQLite by default)
 
 ## 🚀 Quick Start
 
 ### Prerequisites
 
 - Python 3.12+
-- PostgreSQL database (for logging)
 - API keys (automatically configured in environment)
+
+> **Note**: Database logging uses SQLite by default (stored in `data/topiclab.db`). No additional setup required!
 
 ### Installation
 
@@ -65,7 +66,7 @@ python src/main.py
 
 Service will be available at: `http://localhost:8000`
 
-**Note**: If `PGDATABASE_URL` environment variable is not set, the service will run without database logging.
+> **Note**: Request logs are automatically stored in `data/topiclab.db` (SQLite). No database setup required!
 
 ### Make Your First Request
 

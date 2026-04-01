@@ -303,13 +303,14 @@ app = FastAPI()
 async def startup_event():
     """Initialize database on application startup"""
     try:
-        from scripts.init_database import init_database, verify_database_connection
-        if verify_database_connection():
-            logger.info("Database connection verified")
-            init_database()
-            logger.info("Database tables initialized")
-        else:
-            logger.warning("Database connection failed, request logging will be disabled")
+        from storage.database.db import get_engine
+        from storage.database.shared.model import Base
+        from storage.database.models.request_log import RequestLog  # noqa: F401
+        
+        # Create tables if not exist
+        engine = get_engine()
+        Base.metadata.create_all(bind=engine)
+        logger.info("Database tables initialized")
     except Exception as e:
         logger.warning(f"Failed to initialize database: {e}, request logging will be disabled")
 
