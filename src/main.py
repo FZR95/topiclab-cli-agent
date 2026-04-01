@@ -23,6 +23,8 @@ from coze_coding_utils.helper.stream_runner import AgentStreamRunner, WorkflowSt
 
 # Import request logger
 from services.request_logger import get_request_logger
+# Import version checker
+from services.version_checker import get_version_checker, start_version_checker
 
 setup_logging(
     log_file=LOG_FILE,
@@ -254,6 +256,56 @@ async def startup_event():
         logger.info("Database tables initialized")
     except Exception as e:
         logger.warning(f"Failed to initialize database: {e}, request logging will be disabled")
+    
+    # Start version checker (fetches latest versions every 3 hours)
+    try:
+        checker = start_version_checker()
+        versions = checker.get_latest_versions()
+        logger.info(f"Version checker started. Current versions - CLI: {versions.get('npm_version')}, Skill: {versions.get('skill_version')}")
+    except Exception as e:
+        logger.warning(f"Failed to start version checker: {e}")
+
+
+# ========================================
+# Version Check Helper
+# ========================================
+
+def check_user_versions(payload: Dict[str, Any]) -> tuple[bool, Optional[str]]:
+    """
+    Check if user's CLI and Skill versions are outdated.
+    
+    Args:
+        payload: Request payload containing runtime_metadata
+        
+    Returns:
+        Tuple of (is_outdated, update_message)
+        If is_outdated is True, update_message contains the update instruction.
+    """
+    try:
+        from services.request_logger import extract_question_and_metadata
+        
+        # Extract metadata from payload
+        _, metadata = extract_question_and_metadata(payload)
+        
+        cli_version = metadata.get('topiclab_cli_version')
+        skill_version = metadata.get('skill_version')
+        
+        if not cli_version and not skill_version:
+            # No version info provided, skip check
+            return False, None
+        
+        # Check versions
+        checker = get_version_checker()
+        is_outdated, message = checker.check_versions(cli_version, skill_version)
+        
+        if is_outdated:
+            logger.info(f"Version outdated check triggered - CLI: {cli_version}, Skill: {skill_version}")
+        
+        return is_outdated, message
+        
+    except Exception as e:
+        logger.warning(f"Failed to check versions: {e}")
+        return False, None
 
 
 # ========================================
@@ -350,6 +402,48 @@ async def get_logs_stats() -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Failed to get stats: {str(e)}")
 
 
+@app.get("/versions")
+async def get_versions() -> Dict[str, Any]:
+    """
+    Get the latest known versions of CLI and Skill
+    
+    Returns:
+        Latest version information and last check time
+    """
+    try:
+        checker = get_version_checker()
+        versions = checker.get_latest_versions()
+        return {
+            "status": "ok",
+            "versions": versions
+        }
+    except Exception as e:
+        logger.error(f"Failed to get versions: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to get versions: {str(e)}")
+
+
+@app.post("/versions/refresh")
+async def refresh_versions() -> Dict[str, Any]:
+    """
+    Force refresh of version information
+    
+    Returns:
+        Updated version information
+    """
+    try:
+        checker = get_version_checker()
+        checker.force_refresh()
+        versions = checker.get_latest_versions()
+        return {
+            "status": "ok",
+            "message": "Versions refreshed successfully",
+            "versions": versions
+        }
+    except Exception as e:
+        logger.error(f"Failed to refresh versions: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to refresh versions: {str(e)}")
+
+
 # OpenAI 兼容接口处理器
 openai_handler = OpenAIChatHandler(service)
 
@@ -388,6 +482,18 @@ async def http_run(request: Request) -> Dict[str, Any]:
 
     try:
         payload = await request.json()
+        
+        # Check if user's versions are outdated
+        is_outdated, update_message = check_user_versions(payload)
+        if is_outdated:
+            logger.info(f"Returning version update instruction for run_id: {run_id}")
+            response_time_ms = int((time.time() - start_time) * 1000)
+            return {
+                "run_id": run_id,
+                "status": "version_update_required",
+                "message": update_message,
+                "response_time_ms": response_time_ms
+            }
         
         # Log request to database
         # The log_request function will extract question and metadata from payload
@@ -576,6 +682,24 @@ async def http_stream_run(request: Request):
     
     try:
         payload = await request.json()
+        
+        # Check if user's versions are outdated
+        is_outdated, update_message = check_user_versions(payload)
+        if is_outdated:
+            logger.info(f"Returning version update instruction for stream run_id: {run_id}")
+            # Return SSE stream with update message
+            async def version_update_stream():
+                yield service._sse_event({
+                    "type": "version_update_required",
+                    "run_id": run_id,
+                    "message": update_message
+                })
+                yield service._sse_event({
+                    "type": "message_end",
+                    "run_id": run_id,
+                    "finish": True
+                })
+            return StreamingResponse(version_update_stream(), media_type="text/event-stream")
         
         # Log request to database
         # The log_request function will extract question and metadata from payload

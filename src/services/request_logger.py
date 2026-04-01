@@ -73,7 +73,8 @@ def extract_runtime_metadata_from_text(text: str) -> Tuple[str, Dict[str, Any]]:
         
         # Extract metadata fields
         metadata["topiclab_cli_version"] = runtime_meta.get("topiclab_cli_version")
-        metadata["skill_version"] = runtime_meta.get("website_skill_version")
+        # Skill version field name in runtime metadata
+        metadata["skill_version"] = runtime_meta.get("website_skill_version") or runtime_meta.get("skill_version")
         
         # Skill updated at
         skill_updated = runtime_meta.get("website_skill_updated_at")
